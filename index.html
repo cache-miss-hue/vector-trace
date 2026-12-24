@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>矢量描摹</title>
+<style>
+:root{--bg:#e9eaeb;--panel:#f7f7f8;--ink:#1d2024;--dim:#62676e;--line:#cfd2d6;--key:#1f5fd0;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#26282b;--panel:#1b1d1f;--ink:#eceef0;--dim:#a0a6ad;--line:#3b3f44;--key:#7aa7ff;--bad:#ff8a80}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:8px 16px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--dim)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--key);outline-offset:2px}
+#go{background:var(--key);border-color:var(--key);color:var(--panel);font-weight:600;padding:8px 28px}
+footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)}
+#msg{flex:1;min-width:180px;color:var(--dim);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#msg.bad{color:var(--bad)}
+main{flex:1;min-height:0;position:relative;overflow:hidden}
+#empty{position:absolute;inset:20px;width:auto;border:2px dashed var(--line);border-radius:10px;display:grid;place-content:center;text-align:center;gap:4px;white-space:normal}
+#empty b{font-size:22px;font-weight:600}
+#empty span{color:var(--dim)}
+.over #empty,.over main{outline:3px solid var(--key);outline-offset:-3px}
+#view{position:absolute;inset:0;touch-action:none;cursor:grab}
+.layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.layer img{position:absolute;max-width:none;background:repeating-conic-gradient(#fff 0 25%,#dcdcdc 0 50%) 0 0/20px 20px}
+#bar{position:absolute;top:0;bottom:0;width:32px;margin-left:-16px;padding:0;border:0;border-radius:0;cursor:ew-resize;touch-action:none}
+#bar::before{content:"";position:absolute;left:15px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 0 1px #0007}
+#bar::after{content:"";position:absolute;left:4px;top:calc(50% - 12px);width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #0007}
+.tag{position:absolute;top:12px;padding:2px 10px;border-radius:4px;background:#000a;color:#fff;font-size:13px;pointer-events:none}
+#list{display:flex;gap:8px;overflow-x:auto;padding:10px 16px;background:var(--panel);border-top:1px solid var(--line)}
+#list button{flex:none;width:84px;padding:0;overflow:hidden;background:var(--bg)}
+#list button[aria-current=true]{border-color:var(--key);box-shadow:0 0 0 1px var(--key)}
+#list img{display:block;width:100%;height:56px;object-fit:cover}
+#list span{display:block;font-size:12px;line-height:22px;color:var(--dim)}
+#list .bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+  <button id="empty"><b>把图片拖到这里</b><span>也可以点击选择，或直接粘贴。可一次放多张</span></button>
+  <div id="view" hidden>
+    <div class="layer" id="la"><img id="a" alt="原图"></div>
+    <div class="layer" id="lb"><img id="b" alt="矢量结果"></div>
+    <span class="tag" style="left:12px">原图</span><span class="tag" id="tb" style="right:12px">SVG</span>
+    <button id="bar" aria-label="左右拖动对比原图和 SVG，也可用方向键"></button>
+  </div>
+</main>
+<div id="list" hidden></div>
+<footer>
+  <button id="go" disabled>一键转换</button>
+  <button id="add">添加图片</button>
+  <span id="msg" role="status">结果会自动保存到“output”文件夹</span>
+  <button id="open">打开 output 文件夹</button>
+</footer>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff" multiple hidden>
+<script>
+const $=i=>document.getElementById(i), items=[];
+let cur=null,busy=false,split=.5,zoom=1,px=0,py=0,timer;
+const label={wait:'待转换',run:'转换中',done:'已完成',bad:'失败'};
+
+function add(files){
+  const imgs=[...files].filter(f=>f.type.startsWith('image/'));
+  if(!imgs.length){say('没有识别到图片文件',true);return}
+  let first=null;
+  for(const f of imgs){
+    const it={f,name:f.name||'粘贴的图片.png',src:URL.createObjectURL(f),state:'wait'};
+    items.push(it);first??=it;
+    const b=it.el=document.createElement('button');b.title=it.name;
+    const im=new Image;im.src=it.src;im.alt=it.name;b.append(im,document.createElement('span'));
+    b.onclick=()=>show(it);$('list').append(b);
+  }
+  $('empty').hidden=true;$('view').hidden=$('list').hidden=false;
+  show(first);sync();
+}
+function say(t,bad=false){$('msg').textContent=t;$('msg').classList.toggle('bad',bad)}
+function sync(){
+  for(const it of items){const s=it.el.lastChild;s.textContent=label[it.state];s.className=it.state=='bad'?'bad':'';it.el.setAttribute('aria-current',it==cur)}
+  const n=items.filter(i=>i.state=='wait'||i.state=='bad').length;
+  $('go').disabled=busy||!n;$('go').textContent=busy?'转换中…':n>1?`一键转换（${n} 张）`:'一键转换';
+}
+function describe(it){
+  if(it.state=='done')say(`已保存：output/${it.info.file}，${(it.info.bytes/1048576).toFixed(1)} MB，${it.info.paths} 条路径，用时 ${it.info.seconds} 秒`);
+  else if(it.state=='bad')say(`${it.name}：${it.error}`,true);
+  else if(it.state=='wait')say(`${it.name}，待转换`);
+  else say(`正在转换 ${it.name}，已用 ${Math.round((Date.now()-it.t0)/1000)} 秒`);
+}
+function show(it){
+  cur=it;zoom=1;px=py=0;
+  $('a').onload=layout;$('a').src=it.src;
+  if(it.svg)$('b').src=it.svg;else $('b').removeAttribute('src');
+  $('lb').hidden=$('bar').hidden=$('tb').hidden=!it.svg;
+  describe(it);sync();layout();
+}
+function layout(){
+  const v=$('view'),W=v.clientWidth,H=v.clientHeight,w=$('a').naturalWidth,h=$('a').naturalHeight;
+  if(!w||!W)return;
+  const s=Math.min((W-32)/w,(H-32)/h)*zoom;
+  for(const i of [$('a'),$('b')])Object.assign(i.style,{width:w*s+'px',height:h*s+'px',left:(W-w*s)/2+px+'px',top:(H-h*s)/2+py+'px'});
+  const x=split*W,on=!!cur.svg;
+  $('la').style.clipPath=on?`inset(0 ${W-x}px 0 0)`:'none';$('lb').style.clipPath=`inset(0 0 0 ${x}px)`;$('bar').style.left=x+'px';
+}
+async function run(){
+  if(busy)return;busy=true;
+  for(const it of items)if(it.state=='bad')it.state='wait';
+  let it;
+  while(it=items.find(i=>i.state=='wait')){
+    it.state='run';it.t0=Date.now();show(it);
+    timer=setInterval(()=>cur==it&&describe(it),1000);
+    try{
+      const r=await fetch('/convert?name='+encodeURIComponent(it.name),{method:'POST',body:it.f});
+      if(!r.ok)throw Error((await r.json()).error);
+      it.info=JSON.parse(r.headers.get('X-Info'));it.svg=URL.createObjectURL(await r.blob());it.state='done';
+    }catch(e){it.state='bad';it.error=e instanceof TypeError?'连不上转换程序，请重新运行“启动.bat”':e.message}
+    clearInterval(timer);
+    if(cur==it)show(it);else sync();
+  }
+  busy=false;sync();
+}
+$('go').onclick=run;
+$('add').onclick=$('empty').onclick=()=>$('file').click();
+$('file').onchange=e=>{if(e.target.files.length)add(e.target.files);e.target.value=''};
+$('open').onclick=()=>fetch('/open',{method:'POST'}).catch(()=>say('连不上转换程序，请重新运行“启动.bat”',true));
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('over')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('over')});
+addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('over');if(e.dataTransfer.files.length)add(e.dataTransfer.files)});
+addEventListener('paste',e=>{if(e.clipboardData.files.length)add(e.clipboardData.files)});
+addEventListener('resize',layout);
+$('view').onwheel=e=>{
+  e.preventDefault();const r=$('view').getBoundingClientRect(),z=Math.min(16,Math.max(1,zoom*Math.exp(-e.deltaY*.0015))),k=z/zoom;
+  const cx=e.clientX-r.left-r.width/2,cy=e.clientY-r.top-r.height/2;
+  px=cx-(cx-px)*k;py=cy-(cy-py)*k;zoom=z;if(z==1)px=py=0;layout();
+};
+$('view').ondblclick=()=>{zoom=1;px=py=0;layout()};
+$('view').onpointerdown=e=>{
+  const bar=e.target==$('bar');$('view').setPointerCapture(e.pointerId);
+  $('view').onpointermove=m=>{
+    if(bar){const r=$('view').getBoundingClientRect();split=Math.min(1,Math.max(0,(m.clientX-r.left)/r.width))}
+    else{px+=m.movementX;py+=m.movementY}
+    layout();
+  };
+};
+$('view').onpointerup=$('view').onpointercancel=()=>$('view').onpointermove=null;
+$('bar').onkeydown=e=>{const d={ArrowLeft:-.02,ArrowRight:.02}[e.key];if(d){split=Math.min(1,Math.max(0,split+d));layout();e.preventDefault()}};
+</script>
+</body>
+</html>
