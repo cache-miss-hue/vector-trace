@@ -4,6 +4,24 @@
 
 适合插画、海报、线稿和文字；柔和渐变多的照片会出现色带。
 
+## 效果
+
+每张图左边是原图，右边是转换出的 SVG。均使用默认 `medium` 档加 `--gradient`，与网页界面的设置相同。
+
+**2D 插画**：2733 条路径，0.8 MB（[打开 SVG](examples/2d.svg)）
+
+![2D 插画：左为原图，右为 SVG](examples/2d.jpg)
+
+**3D 渲染**：9541 条路径，2.6 MB（[打开 SVG](examples/3d.svg)）
+
+![3D 渲染：左为原图，右为 SVG](examples/3d.jpg)
+
+**真实照片**：14041 条路径，3.2 MB（[打开 SVG](examples/real.svg)）。主体清楚，虚化背景会出现色带。
+
+![真实照片：左为原图，右为 SVG](examples/real.jpg)
+
+示例原图由 AI 生成，仅用于演示；转换过程本身不使用 AI。
+
 ## 安装
 
 需要 Python 3（开发和测试环境为 Windows 11、Python 3.13）。
